@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Split long videos into consecutive clips with Cutline.">
+    <meta name="theme-color" content="#10172b">
+    <title>Cutline, video splitter</title>
+    <link rel="stylesheet" href="/app.css">
+    <script src="/config.js"></script>
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to splitter</a>
+    <header class="topbar">
+      <a class="wordmark" href="/" aria-label="Cutline home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path d="M5 4.75h14v14.5H5z" />
+            <path d="M9 4.75v14.5M15 4.75v14.5" />
+          </svg>
+        </span>
+        <span>cutline</span>
+      </a>
+      <p class="local-note" id="localNote">Processing stays on your computer</p>
+    </header>
+
+    <main class="main-shell" id="main">
+      <section class="page-heading">
+        <div class="hero-copy">
+          <h1>Long video.<br><span>Clean cuts.</span></h1>
+          <p class="hero-description">Turn a long recording into ready-to-share clips, without the busywork.</p>
+        </div>
+        <div class="hero-note">
+          <h2 class="hero-note-title" id="heroNoteTitle">Made to stay local</h2>
+          <p id="heroNoteText">Source video, temporary processing, and exports stay on this computer.</p>
+        </div>
+      </section>
+
+      <section class="access-panel" id="accessPanel" aria-labelledby="accessTitle" hidden>
+        <h2 id="accessTitle">Private video studio</h2>
+        <p>Enter the service access key provided by the person who deployed Cutline.</p>
+        <form id="accessForm">
+          <label for="accessKey">Access key</label>
+          <div class="access-form-row">
+            <input id="accessKey" name="accessKey" type="password" autocomplete="current-password" required>
+            <button class="button button-primary" type="submit">Continue</button>
+          </div>
+          <p class="field-error" id="accessError" role="alert"></p>
+        </form>
+      </section>
+
+      <section class="workspace" aria-label="Video splitter">
+        <div class="workspace-heading">
+          <div>
+            <h2>New split</h2>
+            <p>Your source and export settings, in one place.</p>
+          </div>
+          <span class="workspace-state">Ready when you are</span>
+        </div>
+        <form id="splitForm" novalidate>
+          <div class="workspace-grid">
+            <div class="source-column">
+              <label class="dropzone" id="dropzone" for="videoFile">
+                <input
+                  class="file-input"
+                  id="videoFile"
+                  name="video"
+                  type="file"
+                  accept=".mp4,.mov,.mkv,.avi,.webm,video/mp4,video/quicktime,video/x-matroska,video/x-msvideo,video/webm"
+                  aria-describedby="uploadHelp uploadError"
+                >
+                <span class="upload-mark" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none">
+                    <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15.5v3h14v-3" />
+                  </svg>
+                </span>
+                <span class="drop-title">Drop your video here</span>
+                <span class="drop-hint" id="uploadHelp">or <span class="browse-link">browse files</span> · MP4, MOV, MKV, AVI, WebM</span>
+                <span class="upload-limit">Up to 5 GB</span>
+              </label>
+
+              <div class="upload-progress" id="uploadProgress" hidden>
+                <div class="progress-copy">
+                  <span id="uploadStatus">Uploading video</span>
+                  <span id="uploadPercent">0%</span>
+                </div>
+                <progress id="uploadMeter" max="100" value="0">0%</progress>
+              </div>
+
+              <div class="video-summary" id="videoSummary" hidden aria-live="polite">
+                <div class="video-identity">
+                  <span class="video-symbol" aria-hidden="true">MOV</span>
+                  <div class="video-copy">
+                    <strong id="videoName"></strong>
+                    <span id="videoSize"></span>
+                  </div>
+                </div>
+                <button class="text-button" id="removeVideo" type="button" aria-label="Remove selected video">Remove</button>
+              </div>
+              <div class="video-preview-wrap" id="videoPreviewWrap" hidden>
+                <video id="videoPreview" controls playsinline preload="metadata" poster="/preview.svg" aria-label="Preview selected video"></video>
+                <div class="media-details" id="mediaDetails" hidden>
+                  <span id="videoResolution"></span>
+                  <span id="videoCodec"></span>
+                  <span id="videoAudio"></span>
+                </div>
+                <p class="preview-fallback" id="videoPreviewFallback" role="status" hidden>
+                  Browser preview is unavailable for this video codec. It can still be split.
+                </p>
+              </div>
+
+              <p class="field-error" id="uploadError" role="alert"></p>
+            </div>
+
+            <div class="controls-column">
+              <fieldset class="settings" id="settings">
+                <legend>Clip settings</legend>
+                <div class="setting-row duration-row">
+                  <div class="setting-intro">
+                    <h2>Clip length</h2>
+                    <p>Choose a rhythm for every cut.</p>
+                  </div>
+                  <div class="duration-options" role="radiogroup" aria-label="Clip length">
+                    <label class="duration-choice">
+                      <input type="radio" name="duration" value="0.25">
+                      <span>15 sec</span>
+                    </label>
+                    <label class="duration-choice">
+                      <input type="radio" name="duration" value="0.5">
+                      <span>30 sec</span>
+                    </label>
+                    <label class="duration-choice">
+                      <input type="radio" name="duration" value="1" checked>
+                      <span>1 min</span>
+                    </label>
+                    <label class="duration-choice">
+                      <input type="radio" name="duration" value="2">
+                      <span>2 min</span>
+                    </label>
+                    <label class="duration-choice">
+                      <input type="radio" name="duration" value="3">
+                      <span>3 min</span>
+                    </label>
+                    <label class="duration-choice">
+                      <input type="radio" name="duration" value="5">
+                      <span>5 min</span>
+                    </label>
+                    <label class="duration-choice custom-choice">
+                      <input type="radio" name="duration" value="custom">
+                      <span>Custom</span>
+                      <input
+                        class="custom-minutes"
+                        id="customMinutes"
+                        name="customMinutes"
+                        type="number"
+                        min="0.1"
+                        max="1440"
+                        step="0.1"
+                        inputmode="decimal"
+                        aria-label="Custom clip duration in minutes"
+                        placeholder="Min"
+                        aria-describedby="durationError"
+                      >
+                    </label>
+                  </div>
+                  <p class="field-error duration-error" id="durationError" role="alert"></p>
+                </div>
+
+                <div class="setting-row folder-row">
+                  <div class="setting-intro">
+                    <h2>Save to</h2>
+                    <p id="outputFolderDescription">Project output folder</p>
+                  </div>
+                  <button class="button button-secondary" id="chooseFolderButton" type="button">Choose folder</button>
+                </div>
+
+                <div class="setting-row mode-row">
+                  <div class="setting-intro">
+                    <h2>Cut mode</h2>
+                    <p id="modeDescription">Fast copy, original quality and no re-encoding.</p>
+                  </div>
+                  <label class="check-control">
+                    <input id="accurateCut" name="accurate" type="checkbox">
+                    <span>Accurate cut</span>
+                  </label>
+                </div>
+
+                <div class="setting-row keep-row">
+                  <div class="setting-intro">
+                    <h2>Original file</h2>
+                    <p>Remove the temporary upload after splitting.</p>
+                  </div>
+                  <label class="check-control">
+                    <input id="keepOriginal" name="keepOriginal" type="checkbox">
+                    <span>Keep original</span>
+                  </label>
+                </div>
+              </fieldset>
+
+              <div class="estimate-row" id="estimate" aria-live="polite" hidden>
+                <span>Estimated output</span>
+                <span><strong id="clipEstimate">0</strong> clips <span class="estimate-divider">from</span> <span id="durationEstimate">0s</span></span>
+              </div>
+
+              <div class="split-action">
+                <button class="button button-primary" id="splitButton" type="submit" disabled>
+                  <span class="button-label">Create clips</span>
+                </button>
+                <p class="split-hint" id="splitHint">Choose a video to see its duration and clip count.</p>
+              </div>
+            </div>
+          </div>
+        </form>
+
+        <section class="job-panel" id="jobPanel" aria-live="polite" hidden>
+          <div class="job-heading">
+            <h2 id="jobTitle">Splitting video</h2>
+            <span id="jobPercent">0%</span>
+          </div>
+          <progress id="jobMeter" max="100" value="0">0%</progress>
+          <p class="job-message" id="jobMessage">Preparing clips</p>
+          <p class="field-error job-error" id="jobError" role="alert"></p>
+          <button class="button button-secondary retry-button" id="retryButton" type="button" hidden>Try again</button>
+        </section>
+
+        <section class="results" id="results" aria-labelledby="resultsTitle" hidden>
+          <div class="results-heading">
+            <div>
+              <h2 id="resultsTitle">Clips are ready</h2>
+              <p id="outputLocation"></p>
+            </div>
+            <button class="text-button" id="newVideoButton" type="button">Split another video</button>
+          </div>
+          <div class="result-actions">
+            <a class="button button-primary" id="zipButton" href="#">Download all as ZIP</a>
+            <button class="button button-secondary" id="openFolderButton" type="button">Open output folder</button>
+          </div>
+          <ul class="clip-list" id="clipList"></ul>
+        </section>
+      </section>
+
+      <p class="privacy-note" id="privacyNote">Video processing runs locally. Nothing is sent to an external service.</p>
+      <noscript><p class="noscript-note">Enable JavaScript to upload and split videos.</p></noscript>
+    </main>
+  </body>
+</html>

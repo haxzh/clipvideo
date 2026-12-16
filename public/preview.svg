@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  <rect width="1280" height="720" fill="#10172b"/>
+  <path d="M0 590h1280M0 604h1280" stroke="#29344d" stroke-width="1"/>
+  <rect x="78" y="82" width="56" height="56" fill="#1e2942"/>
+  <path d="M101 99v22l19-11z" fill="#91d8f4"/>
+  <text x="78" y="523" fill="#f1f3f8" font-family="Arial, sans-serif" font-size="46" font-weight="300" letter-spacing="-1.5">Your video, in view.</text>
+  <text x="80" y="563" fill="#9ba8c0" font-family="Arial, sans-serif" font-size="18">A private preview, before the first cut.</text>
+  <text x="1138" y="126" fill="#9ba8c0" font-family="Arial, sans-serif" font-size="15" text-anchor="end">CUTLINE</text>
+</svg>
