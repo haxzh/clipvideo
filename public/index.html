@@ -3,12 +3,11 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Split long videos into consecutive clips with Cutline.">
+    <meta name="description" content="Split a video locally in your browser and save the clips to a folder on your device.">
     <meta name="theme-color" content="#10172b">
     <title>Cutline, video splitter</title>
     <link rel="stylesheet" href="/app.css">
-    <script src="/config.js"></script>
-    <script src="/app.js" defer></script>
+    <script type="module" src="/app.js"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to splitter</a>
@@ -22,32 +21,19 @@
         </span>
         <span>cutline</span>
       </a>
-      <p class="local-note" id="localNote">Processing stays on your computer</p>
+      <p class="local-note" id="localNote">Your video stays on this device</p>
     </header>
 
     <main class="main-shell" id="main">
       <section class="page-heading">
         <div class="hero-copy">
           <h1>Long video.<br><span>Clean cuts.</span></h1>
-          <p class="hero-description">Turn a long recording into ready-to-share clips, without the busywork.</p>
+          <p class="hero-description">Split your video in this browser and save clips to a folder you choose.</p>
         </div>
         <div class="hero-note">
-          <h2 class="hero-note-title" id="heroNoteTitle">Made to stay local</h2>
-          <p id="heroNoteText">Source video, temporary processing, and exports stay on this computer.</p>
+          <h2 class="hero-note-title">No video upload</h2>
+          <p>The source is processed on your device. Cutline does not store your video.</p>
         </div>
-      </section>
-
-      <section class="access-panel" id="accessPanel" aria-labelledby="accessTitle" hidden>
-        <h2 id="accessTitle">Private video studio</h2>
-        <p>Enter the service access key provided by the person who deployed Cutline.</p>
-        <form id="accessForm">
-          <label for="accessKey">Access key</label>
-          <div class="access-form-row">
-            <input id="accessKey" name="accessKey" type="password" autocomplete="current-password" required>
-            <button class="button button-primary" type="submit">Continue</button>
-          </div>
-          <p class="field-error" id="accessError" role="alert"></p>
-        </form>
       </section>
 
       <section class="workspace" aria-label="Video splitter">
@@ -77,12 +63,12 @@
                 </span>
                 <span class="drop-title">Drop your video here</span>
                 <span class="drop-hint" id="uploadHelp">or <span class="browse-link">browse files</span> · MP4, MOV, MKV, AVI, WebM</span>
-                <span class="upload-limit">Up to 5 GB</span>
+                <span class="upload-limit">Up to 2 GB, browser and device dependent</span>
               </label>
 
               <div class="upload-progress" id="uploadProgress" hidden>
                 <div class="progress-copy">
-                  <span id="uploadStatus">Uploading video</span>
+                  <span id="uploadStatus">Preparing video locally</span>
                   <span id="uploadPercent">0%</span>
                 </div>
                 <progress id="uploadMeter" max="100" value="0">0%</progress>
@@ -170,7 +156,7 @@
                 <div class="setting-row folder-row">
                   <div class="setting-intro">
                     <h2>Save to</h2>
-                    <p id="outputFolderDescription">Project output folder</p>
+                    <p id="outputFolderDescription">Choose a folder on this device</p>
                   </div>
                   <button class="button button-secondary" id="chooseFolderButton" type="button">Choose folder</button>
                 </div>
@@ -189,12 +175,8 @@
                 <div class="setting-row keep-row">
                   <div class="setting-intro">
                     <h2>Original file</h2>
-                    <p>Remove the temporary upload after splitting.</p>
+                    <p>Your original file is never changed or uploaded.</p>
                   </div>
-                  <label class="check-control">
-                    <input id="keepOriginal" name="keepOriginal" type="checkbox">
-                    <span>Keep original</span>
-                  </label>
                 </div>
               </fieldset>
 
@@ -221,26 +203,21 @@
           <progress id="jobMeter" max="100" value="0">0%</progress>
           <p class="job-message" id="jobMessage">Preparing clips</p>
           <p class="field-error job-error" id="jobError" role="alert"></p>
-          <button class="button button-secondary retry-button" id="retryButton" type="button" hidden>Try again</button>
         </section>
 
         <section class="results" id="results" aria-labelledby="resultsTitle" hidden>
           <div class="results-heading">
             <div>
-              <h2 id="resultsTitle">Clips are ready</h2>
+              <h2 id="resultsTitle">Clips saved</h2>
               <p id="outputLocation"></p>
             </div>
             <button class="text-button" id="newVideoButton" type="button">Split another video</button>
-          </div>
-          <div class="result-actions">
-            <a class="button button-primary" id="zipButton" href="#">Download all as ZIP</a>
-            <button class="button button-secondary" id="openFolderButton" type="button">Open output folder</button>
           </div>
           <ul class="clip-list" id="clipList"></ul>
         </section>
       </section>
 
-      <p class="privacy-note" id="privacyNote">Video processing runs locally. Nothing is sent to an external service.</p>
+      <p class="privacy-note" id="privacyNote">Video processing stays in this browser. Clips are written directly to the folder you select.</p>
       <noscript><p class="noscript-note">Enable JavaScript to upload and split videos.</p></noscript>
     </main>
   </body>

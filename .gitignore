@@ -1,4 +1,8 @@
 node_modules/
 uploads/
 output/
+dist/
+.env
+.env.*
+!.env.example
 npm-debug.log*
