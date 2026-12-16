@@ -179,13 +179,7 @@ async function unmountInput() {
 }
 
 async function mountInput(file) {
-  let ffmpeg;
-  try {
-    ffmpeg = await loadFFmpeg();
-  } catch (error) {
-    setUploadError(error.message || 'FFmpeg could not start in this browser.');
-    return;
-  }
+  const ffmpeg = await loadFFmpeg();
   await unmountInput();
   await ffmpeg.mount(FFFSType.WORKERFS, { files: [file] }, '/source');
   state.inputMounted = true;
@@ -204,7 +198,11 @@ async function probeVideo(file) {
     state.inputPath,
     '-o', outputPath
   ]);
-  if (code !== 0) throw new Error(state.lastLog || 'FFprobe could not read this video.');
+  if (code !== 0) {
+    throw new Error(state.lastLog
+      ? `FFprobe could not read this video: ${state.lastLog}`
+      : 'FFprobe could not read this video. Try MP4 or WebM, or check that the file is not damaged.');
+  }
 
   const report = JSON.parse(await ffmpeg.readFile(outputPath, 'utf8'));
   await ffmpeg.deleteFile(outputPath);
@@ -228,6 +226,42 @@ async function probeVideo(file) {
   };
 }
 
+function readBrowserMetadata() {
+  return new Promise((resolve) => {
+    const video = elements.videoPreview;
+    let timeout;
+    const finish = (metadata) => {
+      clearTimeout(timeout);
+      video.removeEventListener('loadedmetadata', onMetadata);
+      video.removeEventListener('error', onError);
+      resolve(metadata);
+    };
+    const onMetadata = () => {
+      if (!Number.isFinite(video.duration) || video.duration <= 0) {
+        finish(null);
+        return;
+      }
+      finish({
+        duration: video.duration,
+        width: video.videoWidth,
+        height: video.videoHeight,
+        frameRate: 0,
+        videoCodec: 'browser-decoded',
+        audioTracks: typeof video.audioTracks?.length === 'number' ? video.audioTracks.length : null
+      });
+    };
+    const onError = () => finish(null);
+
+    if (video.readyState >= 1) {
+      onMetadata();
+      return;
+    }
+    video.addEventListener('loadedmetadata', onMetadata, { once: true });
+    video.addEventListener('error', onError, { once: true });
+    timeout = setTimeout(() => finish(null), 15_000);
+  });
+}
+
 function showVideo(file, metadata) {
   state.file = file;
   state.metadata = metadata;
@@ -236,17 +270,21 @@ function showVideo(file, metadata) {
   elements.videoResolution.textContent = metadata.width && metadata.height
     ? `${metadata.width} × ${metadata.height}`
     : 'Resolution unknown';
-  elements.videoCodec.textContent = `${metadata.videoCodec.toUpperCase()}${metadata.frameRate ? ` · ${Math.round(metadata.frameRate)} fps` : ''}`;
-  elements.videoAudio.textContent = metadata.audioTracks
-    ? `${metadata.audioTracks} audio ${metadata.audioTracks === 1 ? 'track' : 'tracks'}`
-    : 'No audio';
+  elements.videoCodec.textContent = metadata.videoCodec === 'browser-decoded'
+    ? 'Video details read by browser'
+    : `${metadata.videoCodec.toUpperCase()}${metadata.frameRate ? ` · ${Math.round(metadata.frameRate)} fps` : ''}`;
+  elements.videoAudio.textContent = metadata.audioTracks === null
+    ? 'Audio details unavailable'
+    : metadata.audioTracks
+      ? `${metadata.audioTracks} audio ${metadata.audioTracks === 1 ? 'track' : 'tracks'}`
+      : 'No audio';
   elements.videoSummary.hidden = false;
   elements.mediaDetails.hidden = false;
   elements.videoPreviewWrap.hidden = false;
   updateEstimate();
 }
 
-async function resetVideo() {
+async function resetVideo(clearPicker = true) {
   if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
   state.previewUrl = null;
   await unmountInput();
@@ -263,7 +301,7 @@ async function resetVideo() {
   elements.results.hidden = true;
   elements.clipList.replaceChildren();
   elements.estimate.hidden = true;
-  elements.file.value = '';
+  if (clearPicker) elements.file.value = '';
   elements.file.disabled = false;
   elements.removeVideo.disabled = false;
   elements.settings.disabled = false;
@@ -287,7 +325,7 @@ async function selectVideo(file) {
   }
 
   state.loadingFile = true;
-  await resetVideo();
+  await resetVideo(false);
   state.loadingFile = true;
   setUploadError('');
   elements.file.disabled = true;
@@ -295,17 +333,22 @@ async function selectVideo(file) {
   elements.dropzone.setAttribute('aria-disabled', 'true');
   elements.dropzone.classList.add('is-disabled');
   elements.uploadProgress.hidden = false;
-  elements.uploadStatus.textContent = 'Loading FFmpeg in your browser';
+  elements.uploadStatus.textContent = 'Checking video details';
   elements.uploadMeter.removeAttribute('value');
   elements.uploadPercent.textContent = '...';
   state.previewUrl = URL.createObjectURL(file);
   elements.videoPreview.src = state.previewUrl;
+  elements.videoPreviewWrap.hidden = false;
+  elements.videoPreviewFallback.hidden = true;
   elements.videoPreview.load();
 
   try {
-    await loadFFmpeg();
     elements.uploadStatus.textContent = 'Reading video details locally';
-    const metadata = await probeVideo(file);
+    let metadata = await readBrowserMetadata();
+    if (!metadata) {
+      elements.uploadStatus.textContent = 'Loading browser FFmpeg for this format';
+      metadata = await probeVideo(file);
+    }
     showVideo(file, metadata);
     elements.uploadMeter.value = 100;
     elements.uploadPercent.textContent = '100%';
@@ -395,7 +438,13 @@ async function splitVideo() {
     return;
   }
 
-  const ffmpeg = await loadFFmpeg();
+  let ffmpeg;
+  try {
+    ffmpeg = await mountInput(state.file);
+  } catch (error) {
+    setUploadError(error.message || 'FFmpeg could not start in this browser.');
+    return;
+  }
   const segmentSeconds = Math.max(1, Math.round(minutes * 60));
   const segments = createSegments(state.metadata.duration, segmentSeconds);
   state.totalClips = segments.length;
