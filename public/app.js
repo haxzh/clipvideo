@@ -60,10 +60,12 @@ const state = {
   upload: null,
   uploadRequest: null,
   uploadRequests: new Set(),
+  uploadSetupController: null,
   pendingUploadId: null,
   job: null,
   progressTimer: null,
   busy: false,
+  uploading: false,
   durationTouched: false,
   outputDirectory: null,
   previewUrl: null,
@@ -210,7 +212,11 @@ async function initializeApi() {
   }
 }
 
-async function discardCurrentUpload() {
+async function discardCurrentUpload(preserveUploading = false) {
+  if (state.uploadSetupController) {
+    state.uploadSetupController.abort();
+    state.uploadSetupController = null;
+  }
   if (state.uploadRequest) {
     state.uploadRequest.abort();
     state.uploadRequest = null;
@@ -234,6 +240,7 @@ async function discardCurrentUpload() {
   state.upload = null;
   state.job = null;
   state.busy = false;
+  if (!preserveUploading) state.uploading = false;
   state.durationTouched = false;
   state.resultsLoadedJobId = null;
   elements.videoSummary.hidden = true;
@@ -264,22 +271,197 @@ async function discardCurrentUpload() {
   updateEstimate();
 }
 
+function showUploadedVideo(upload) {
+  state.upload = upload;
+  state.pendingUploadId = null;
+  state.uploading = false;
+  elements.file.disabled = false;
+  elements.dropzone.setAttribute('aria-disabled', 'false');
+  elements.dropzone.classList.remove('is-disabled');
+  elements.uploadProgress.hidden = true;
+  elements.videoName.textContent = upload.filename;
+  elements.videoSize.textContent = `${upload.formattedDuration} · ${formatBytes(upload.size)}`;
+  const { width, height, frameRate, videoCodec, audioTracks } = upload;
+  elements.videoResolution.textContent = width && height ? `${width} × ${height}` : 'Resolution unknown';
+  elements.videoCodec.textContent = videoCodec
+    ? `${videoCodec.toUpperCase()}${frameRate ? ` · ${Math.round(frameRate)} fps` : ''}`
+    : 'Codec unknown';
+  elements.videoAudio.textContent = audioTracks
+    ? `${audioTracks} audio ${audioTracks === 1 ? 'track' : 'tracks'}`
+    : 'No audio';
+  elements.mediaDetails.hidden = false;
+  elements.videoSummary.hidden = false;
+  updateEstimate();
+}
+
+function updateMultipartProgress(fileSize, partSizes, partProgress) {
+  const sent = partProgress.reduce((total, value, index) => total + Math.min(value, partSizes[index]), 0);
+  const percent = Math.min(99, Math.floor((sent / fileSize) * 100));
+  elements.uploadMeter.value = percent;
+  elements.uploadPercent.textContent = `${percent}%`;
+}
+
+function uploadPart(url, blob, partNumber, partSizes, partProgress, fileSize) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    state.uploadRequests.add(request);
+    request.open('PUT', url);
+    request.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) {
+        partProgress[partNumber - 1] = event.loaded;
+        updateMultipartProgress(fileSize, partSizes, partProgress);
+      }
+    });
+    request.addEventListener('load', () => {
+      state.uploadRequests.delete(request);
+      const etag = request.getResponseHeader('ETag');
+      if (request.status < 200 || request.status >= 300 || !etag) {
+        reject(new Error('Storage did not confirm an uploaded part. Check the bucket CORS settings and retry.'));
+        return;
+      }
+      partProgress[partNumber - 1] = partSizes[partNumber - 1];
+      updateMultipartProgress(fileSize, partSizes, partProgress);
+      resolve({ partNumber, etag });
+    }, { once: true });
+    request.addEventListener('error', () => {
+      state.uploadRequests.delete(request);
+      reject(new Error('The direct storage upload failed. Check the bucket CORS settings and try again.'));
+    }, { once: true });
+    request.addEventListener('abort', () => {
+      state.uploadRequests.delete(request);
+      reject(new Error('The upload was cancelled.'));
+    }, { once: true });
+    request.send(blob);
+  });
+}
+
+async function uploadToObjectStorage(file) {
+  const signal = state.uploadSetupController?.signal;
+  const started = await requestJson('/api/upload/multipart', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify({ filename: file.name, size: file.size })
+  });
+  state.pendingUploadId = started.uploadId;
+  const partNumbers = Array.from({ length: started.totalParts }, (_unused, index) => index + 1);
+  const { parts: signedParts } = await requestJson(`/api/uploads/${encodeURIComponent(started.uploadId)}/presign`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify({ partNumbers })
+  });
+  const urls = new Map(signedParts.map((part) => [part.partNumber, part.url]));
+  const partSizes = partNumbers.map((partNumber) => Math.min(started.partSize, file.size - (partNumber - 1) * started.partSize));
+  const partProgress = partNumbers.map(() => 0);
+  const completedParts = new Array(started.totalParts);
+  let nextPart = 0;
+
+  async function uploadWorker() {
+    while (nextPart < partNumbers.length) {
+      const index = nextPart;
+      nextPart += 1;
+      const partNumber = partNumbers[index];
+      const start = index * started.partSize;
+      const end = Math.min(file.size, start + started.partSize);
+      completedParts[index] = await uploadPart(
+        urls.get(partNumber),
+        file.slice(start, end),
+        partNumber,
+        partSizes,
+        partProgress,
+        file.size
+      );
+    }
+  }
+
+  elements.uploadStatus.textContent = 'Uploading directly to storage';
+  await Promise.all(Array.from(
+    { length: Math.min(3, started.totalParts) },
+    () => uploadWorker()
+  ));
+  elements.uploadStatus.textContent = 'Checking video';
+  elements.uploadMeter.value = 100;
+  elements.uploadPercent.textContent = '100%';
+  const upload = await requestJson(`/api/uploads/${encodeURIComponent(started.uploadId)}/complete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify({ parts: completedParts })
+  });
+  showUploadedVideo(upload);
+}
+
+function uploadToLocalServer(file) {
+  const request = new XMLHttpRequest();
+  state.uploadRequest = request;
+  request.open('POST', `${state.apiBase}/api/upload`);
+  request.responseType = 'json';
+  const accessKey = sessionStorage.getItem('cutline.accessKey');
+  if (accessKey) request.setRequestHeader('Authorization', `Bearer ${accessKey}`);
+  request.upload.addEventListener('progress', (event) => {
+    if (!event.lengthComputable) return;
+    const percent = Math.round((event.loaded / event.total) * 100);
+    elements.uploadMeter.value = percent;
+    elements.uploadPercent.textContent = `${percent}%`;
+    if (percent === 100) elements.uploadStatus.textContent = 'Checking video';
+  });
+  request.addEventListener('load', () => {
+    if (state.uploadRequest !== request) return;
+    state.uploadRequest = null;
+    if (request.status < 200 || request.status >= 300 || !request.response?.uploadId) {
+      elements.uploadProgress.hidden = true;
+      state.uploading = false;
+      elements.file.disabled = false;
+      elements.dropzone.setAttribute('aria-disabled', 'false');
+      elements.dropzone.classList.remove('is-disabled');
+      setUploadError(request.response?.error || 'The video could not be uploaded.');
+      return;
+    }
+    showUploadedVideo(request.response);
+  });
+  request.addEventListener('error', () => {
+    if (state.uploadRequest !== request) return;
+    state.uploadRequest = null;
+    elements.uploadProgress.hidden = true;
+    state.uploading = false;
+    elements.file.disabled = false;
+    elements.dropzone.setAttribute('aria-disabled', 'false');
+    elements.dropzone.classList.remove('is-disabled');
+    setUploadError('The upload connection failed. Check that Cutline is still running and try again.');
+  });
+  request.addEventListener('abort', () => {
+    if (state.uploadRequest !== request) return;
+    state.uploadRequest = null;
+    elements.uploadProgress.hidden = true;
+  });
+  const data = new FormData();
+  data.append('video', file);
+  request.send(data);
+}
+
 function uploadFile(file) {
   if (!file) return;
+  if (state.uploading || state.busy) return;
+  if (!state.api) {
+    setUploadError('The processing service is still connecting. Try again in a moment.');
+    return;
+  }
   const allowed = /\.(mp4|mov|mkv|avi|webm)$/i.test(file.name);
   if (!allowed) {
     setUploadError('Choose an MP4, MOV, MKV, AVI, or WebM video.');
     elements.file.focus();
     return;
   }
-  if (file.size > 5 * 1024 ** 3) {
-    setUploadError('This video is larger than the 5 GB upload limit.');
+  if (file.size > 5 * 1024 ** 3 || file.size <= 0) {
+    setUploadError('Choose a video larger than 0 bytes and no larger than 5 GB.');
     elements.file.focus();
     return;
   }
 
+  state.uploading = true;
   void (async () => {
-    await discardCurrentUpload();
+    await discardCurrentUpload(true);
     setUploadError('');
     state.previewUrl = URL.createObjectURL(file);
     elements.videoPreview.src = state.previewUrl;
@@ -289,62 +471,37 @@ function uploadFile(file) {
     elements.uploadProgress.hidden = false;
     elements.uploadStatus.textContent = 'Uploading video';
     elements.uploadMeter.value = 0;
+    elements.file.disabled = true;
+    elements.dropzone.setAttribute('aria-disabled', 'true');
+    elements.dropzone.classList.add('is-disabled');
 
-    const request = new XMLHttpRequest();
-    state.uploadRequest = request;
-    request.open('POST', '/api/upload');
-    request.responseType = 'json';
-    request.upload.addEventListener('progress', (event) => {
-      if (!event.lengthComputable) return;
-      const percent = Math.round((event.loaded / event.total) * 100);
-      elements.uploadMeter.value = percent;
-      elements.uploadPercent.textContent = `${percent}%`;
-      if (percent === 100) elements.uploadStatus.textContent = 'Checking video';
-    });
-    request.addEventListener('load', () => {
-      if (state.uploadRequest !== request) return;
-      state.uploadRequest = null;
-      if (request.status >= 200 && request.status < 300 && !request.response?.uploadId) {
-        elements.uploadProgress.hidden = true;
-        setUploadError('The upload response was incomplete. Try again.');
-        return;
+    try {
+      if (state.api.directUploads) {
+        state.uploadSetupController = new AbortController();
+        await uploadToObjectStorage(file);
+        state.uploadSetupController = null;
       }
-      if (request.status < 200 || request.status >= 300) {
-        elements.uploadProgress.hidden = true;
-        setUploadError(request.response?.error || 'The video could not be uploaded.');
-        return;
+      else uploadToLocalServer(file);
+    } catch (error) {
+      const pendingId = state.pendingUploadId;
+      for (const request of state.uploadRequests) request.abort();
+      state.uploadRequests.clear();
+      if (pendingId) {
+        try {
+          await requestJson(`/api/uploads/${encodeURIComponent(pendingId)}`, { method: 'DELETE' });
+        } catch (cleanupError) {
+          console.error('Could not discard the incomplete storage upload:', cleanupError);
+        }
       }
-      state.upload = request.response;
+      state.pendingUploadId = null;
+      state.uploadSetupController = null;
+      state.uploading = false;
       elements.uploadProgress.hidden = true;
-      elements.videoName.textContent = request.response.filename;
-      elements.videoSize.textContent = `${request.response.formattedDuration} · ${formatBytes(request.response.size)}`;
-      const { width, height, frameRate, videoCodec, audioTracks } = request.response;
-      elements.videoResolution.textContent = width && height ? `${width} × ${height}` : 'Resolution unknown';
-      elements.videoCodec.textContent = videoCodec
-        ? `${videoCodec.toUpperCase()}${frameRate ? ` · ${Math.round(frameRate)} fps` : ''}`
-        : 'Codec unknown';
-      elements.videoAudio.textContent = audioTracks
-        ? `${audioTracks} audio ${audioTracks === 1 ? 'track' : 'tracks'}`
-        : 'No audio';
-      elements.mediaDetails.hidden = false;
-      elements.videoSummary.hidden = false;
-      updateEstimate();
-    });
-    request.addEventListener('error', () => {
-      if (state.uploadRequest !== request) return;
-      state.uploadRequest = null;
-      elements.uploadProgress.hidden = true;
-      setUploadError('The upload connection failed. Check that Cutline is still running and try again.');
-    });
-    request.addEventListener('abort', () => {
-      if (state.uploadRequest !== request) return;
-      state.uploadRequest = null;
-      elements.uploadProgress.hidden = true;
-    });
-
-    const data = new FormData();
-    data.append('video', file);
-    request.send(data);
+      elements.file.disabled = false;
+      elements.dropzone.setAttribute('aria-disabled', 'false');
+      elements.dropzone.classList.remove('is-disabled');
+      setUploadError(error.message || 'The video could not be uploaded.');
+    }
   })();
 }
 
@@ -364,7 +521,7 @@ function renderJob(job) {
     elements.splitButton.disabled = true;
     elements.jobTitle.textContent = 'Split complete';
     elements.jobPanel.hidden = true;
-    showResults(job);
+    void showResults(job);
     return;
   }
 
@@ -384,28 +541,38 @@ function renderJob(job) {
 
 function startJobUpdates(job) {
   clearJobConnection();
-  const events = new EventSource(`/api/jobs/${encodeURIComponent(job.id)}/events`);
-  state.eventSource = events;
-  events.onmessage = (event) => {
+  let checking = false;
+  const poll = async () => {
+    if (checking) return;
+    checking = true;
     try {
-      renderJob(JSON.parse(event.data));
+      const current = await requestJson(`/api/jobs/${encodeURIComponent(job.id)}`);
+      renderJob(current);
     } catch (error) {
-      console.error('Could not read split progress:', error);
+      elements.jobMessage.textContent = `Could not refresh split progress: ${error.message}`;
+    } finally {
+      checking = false;
     }
   };
-  events.onerror = () => {
-    if (state.job?.status === 'complete' || state.job?.status === 'error') {
-      clearJobConnection();
-      return;
-    }
-    elements.jobMessage.textContent = 'Reconnecting to split progress…';
-  };
+  void poll();
+  state.progressTimer = setInterval(poll, 1000);
 }
 
-function showResults(job) {
+async function showResults(job) {
+  if (state.resultsLoadedJobId === job.id) return;
+  state.resultsLoadedJobId = job.id;
+  let links = null;
+  try {
+    links = await requestJson(`/api/jobs/${encodeURIComponent(job.id)}/download-links`);
+  } catch (error) {
+    if (state.api?.authRequired || state.api?.remote) {
+      elements.jobError.textContent = `Clips are ready, but download links could not be created: ${error.message}`;
+      elements.jobPanel.hidden = false;
+    }
+  }
   elements.results.hidden = false;
   elements.outputLocation.textContent = job.outputFolder;
-  elements.zipButton.href = `/api/jobs/${encodeURIComponent(job.id)}/zip`;
+  elements.zipButton.href = links?.zip || `${state.apiBase}/api/jobs/${encodeURIComponent(job.id)}/zip`;
   elements.clipList.replaceChildren();
 
   for (const clip of job.clips) {
@@ -421,7 +588,8 @@ function showResults(job) {
     size.textContent = formatClipSize(clip.size);
     const download = document.createElement('a');
     download.className = 'clip-download';
-    download.href = `/api/jobs/${encodeURIComponent(job.id)}/clips/${encodeURIComponent(clip.filename)}`;
+    download.href = links?.clips?.[clip.filename]
+      || `${state.apiBase}/api/jobs/${encodeURIComponent(job.id)}/clips/${encodeURIComponent(clip.filename)}`;
     download.textContent = 'Download';
     download.setAttribute('aria-label', `Download ${clip.filename}`);
     meta.append(size, download);
@@ -444,7 +612,7 @@ elements.dropzone.addEventListener('dragleave', (event) => {
 elements.dropzone.addEventListener('drop', (event) => {
   event.preventDefault();
   elements.dropzone.classList.remove('is-dragging');
-  if (!state.busy) uploadFile(event.dataTransfer?.files?.[0]);
+  if (!state.busy && !state.uploading) uploadFile(event.dataTransfer?.files?.[0]);
 });
 
 document.querySelectorAll('input[name="duration"]').forEach((input) => {
@@ -507,6 +675,28 @@ elements.newVideoButton.addEventListener('click', async () => {
   elements.file.focus();
 });
 
+elements.accessForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const key = elements.accessKey.value.trim();
+  if (!key) return;
+  sessionStorage.setItem('cutline.accessKey', key);
+  elements.accessError.textContent = '';
+  try {
+    const config = await requestJson('/api/health');
+    if (config.authRequired && !config.authorized) {
+      throw new Error('That access key was not accepted.');
+    }
+    state.api = config;
+    updateHostedCopy();
+    setWorkspaceLocked(false);
+    elements.accessKey.value = '';
+  } catch (error) {
+    sessionStorage.removeItem('cutline.accessKey');
+    elements.accessError.textContent = error.message;
+    elements.accessKey.focus();
+  }
+});
+
 elements.retryButton.addEventListener('click', () => {
   if (!state.upload) {
     elements.file.focus();
@@ -550,7 +740,7 @@ elements.form.addEventListener('submit', async (event) => {
         minutes,
         accurate: elements.accurateCut.checked,
         keepOriginal: elements.keepOriginal.checked,
-        outputDirectory: state.outputDirectory
+        outputDirectory: state.api?.remote ? null : state.outputDirectory
       })
     });
     startJobUpdates(job);
@@ -608,3 +798,4 @@ try {
 }
 
 updateEstimate();
+void initializeApi();

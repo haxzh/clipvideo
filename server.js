@@ -79,6 +79,10 @@ function isAuthorized(req) {
   return Boolean(match && safeEqual(match[1], ACCESS_KEY));
 }
 
+function isAllowedOrigin(origin) {
+  return !origin || CORS_ORIGINS.has(origin);
+}
+
 function isSignedDownload(req) {
   if (req.method !== 'GET' || !ACCESS_KEY) return false;
   const match = req.path.match(/^\/jobs\/([^/]+)\/(zip|clips\/([^/]+))$/);
@@ -105,10 +109,7 @@ function signedDownloadPath(jobId, kind, filename = '') {
   const basePath = kind === 'zip'
     ? `/api/jobs/${encodeURIComponent(jobId)}/zip`
     : `/api/jobs/${encodeURIComponent(jobId)}/clips/${encodeURIComponent(filename)}`;
-  const prefix = process.env.PUBLIC_API_URL
-    ? process.env.PUBLIC_API_URL.replace(/\/+$/, '')
-    : '';
-  return `${prefix}${basePath}?expires=${expires}&signature=${signature}`;
+  return `${basePath}?expires=${expires}&signature=${signature}`;
 }
 
 function validateUploadDetails(filename, size) {
@@ -494,6 +495,7 @@ async function runJob(job) {
 }
 
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use('/api', (req, res, next) => {
   const origin = req.get('origin');
   if (origin && CORS_ORIGINS.has(origin)) {
@@ -503,7 +505,7 @@ app.use('/api', (req, res, next) => {
     res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
   }
   if (req.method === 'OPTIONS') {
-    if (origin && !CORS_ORIGINS.has(origin)) {
+    if (!isAllowedOrigin(origin)) {
       res.status(403).end();
       return;
     }
@@ -670,7 +672,13 @@ app.post('/api/uploads/:id/complete', async (req, res, next) => {
   }
 });
 
-app.post('/api/upload', upload.single('video'), async (req, res, next) => {
+app.post('/api/upload', (req, res, next) => {
+  if (process.env.NODE_ENV === 'production') {
+    res.status(410).json({ error: 'Use direct storage upload on the hosted service.' });
+    return;
+  }
+  next();
+}, upload.single('video'), async (req, res, next) => {
   if (!req.file) {
     res.status(400).json({ error: 'Choose a video to upload.' });
     return;
@@ -881,11 +889,13 @@ app.get('/api/jobs/:id/download-links', (req, res) => {
     res.status(409).json({ error: 'Clips are not ready to download yet.' });
     return;
   }
+  const publicBase = (process.env.PUBLIC_API_URL || `${req.protocol}://${req.get('host')}`)
+    .replace(/\/+$/, '');
   res.json({
-    zip: signedDownloadPath(job.id, 'zip'),
+    zip: `${publicBase}${signedDownloadPath(job.id, 'zip')}`,
     clips: Object.fromEntries(job.clips.map((clip) => [
       clip.filename,
-      signedDownloadPath(job.id, 'clip', clip.filename)
+      `${publicBase}${signedDownloadPath(job.id, 'clip', clip.filename)}`
     ]))
   });
 });
@@ -1007,9 +1017,6 @@ async function startServer() {
     if (!process.env.CUTLINE_DATA_DIR) {
       throw new Error('Set CUTLINE_DATA_DIR to the mounted persistent-disk path.');
     }
-    if (!process.env.PUBLIC_API_URL) {
-      throw new Error('Set PUBLIC_API_URL to the public Render service URL.');
-    }
   }
   await fs.mkdir(UPLOAD_DIR, { recursive: true });
   await fs.mkdir(OUTPUT_DIR, { recursive: true });
@@ -1030,4 +1037,13 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, makeFfmpegArgs, probeVideo, runFfmpeg, startServer };
+module.exports = {
+  app,
+  isAllowedOrigin,
+  isAuthorized,
+  isSignedDownload,
+  makeFfmpegArgs,
+  probeVideo,
+  runFfmpeg,
+  startServer
+};
