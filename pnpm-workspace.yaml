@@ -1,0 +1,7 @@
+allowBuilds:
+  '@firebase/util': set this to true or false
+  ffmpeg-static: set this to true or false
+  protobufjs: set this to true or false
+minimumReleaseAgeExclude:
+  - '@next/eslint-plugin-next@16.5.3'
+  - eslint-config-next@16.5.3

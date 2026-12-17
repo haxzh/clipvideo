@@ -1,37 +1,53 @@
 # Cutline
 
-Cutline splits a video in the browser and saves the clips directly into a folder selected on the user's device. Video files are not uploaded to a server and Cutline does not keep a cloud copy.
+Cutline is a privacy-first, browser-based video splitter. Videos are processed locally with FFmpeg WebAssembly and are never uploaded by the splitter.
 
 ## Run locally
 
-Requirements: Node.js 20.19 or newer, a recent desktop Chrome or Edge browser, and enough memory and disk space for the video and clips.
+Requirements: Node.js 20.19+, Firebase Authentication/Firestore on the Spark plan, and a recent Chrome or Edge browser.
 
 ```powershell
 npm install
-npm start
+copy .env.example .env.local
+npm run dev
 ```
 
-Open the local URL printed by Vite. Choose a video, choose a destination folder, set the clip length, and start splitting. The original source file is not changed.
+Open `http://localhost:3000`.
 
-Folder selection uses the browser File System Access API and requires a secure context: Vercel HTTPS or `localhost`. Other browsers may not support saving directly into a chosen folder.
+## Setup
 
-## Deploy the entire app to Vercel
+1. Create a Firebase project on the Spark plan and enable Authentication email/password and Google providers.
+2. Create a Firestore database and set the Firebase Admin service-account variables.
+2. Set the Razorpay key, secret, webhook secret, and test/live mode.
+3. Set `RESEND_API_KEY` and `EMAIL_FROM` for transactional email.
+4. Seed plans and set the first admin custom claim:
 
-1. Import the GitHub repository into Vercel.
-2. Set **Root Directory** to `./` (the repository root), not `client/`.
-3. Use the **Other** framework preset.
-4. Build command: `npm run build`.
-5. Output directory: `dist`.
-6. Deploy. No backend URL, storage bucket, or environment variables are required.
+```powershell
+$env:FIREBASE_PROJECT_ID="your-project"
+$env:FIREBASE_CLIENT_EMAIL="firebase-adminsdk@..."
+$env:FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----..."
+$env:ADMIN_EMAIL="admin@example.com"
+$env:ADMIN_PASSWORD="a-strong-password"
+npm run seed
+```
 
-The root [`vercel.json`](./vercel.json) contains the build and output settings. `npm run build` bundles the plain HTML/CSS/JavaScript interface and the FFmpeg WebAssembly files into `dist/`.
+## Razorpay
 
-## Browser limits
+- Create a Razorpay account and choose test or live mode.
+- Add the webhook URL `https://your-domain/api/webhooks/razorpay`.
+- Subscribe to `payment.captured`, `payment.failed`, `subscription.activated`, `subscription.charged`, `subscription.halted`, `subscription.cancelled`, `subscription.completed`, and `refund.processed`.
+- Copy the webhook secret into `RAZORPAY_WEBHOOK_SECRET`.
+- Create or update a Plan in Firestore; changing the immutable Razorpay price requires creating a new Razorpay Plan ID.
 
-- The bundled FFmpeg WebAssembly build has a 2 GB input-file hard limit. Browsers and devices may fail with much smaller videos due to available memory.
-- WebAssembly processing is slower than native FFmpeg. Accurate mode re-encodes and can take considerably longer.
-- Fast mode copies streams without re-encoding; clip boundaries can follow keyframes instead of the exact requested second.
-- The app works while the browser tab remains open. It does not send files to Vercel or any other processing service.
+## Google OAuth
+
+In Firebase Authentication, enable the Google provider and add the local and Vercel domains to Authorized domains.
+
+## Vercel
+
+Set all required environment variables in Vercel. The repository includes `next.config.mjs` and `vercel.json` COOP/COEP headers for cross-origin isolation.
+
+The browser uses `showDirectoryPicker` where supported and downloads clips individually as a fallback.
 
 ## Tests
 
